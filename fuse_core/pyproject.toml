@@ -1,0 +1,18 @@
+[project]
+name = "fuse-core"
+version = "0.1.0"
+description = "Rust core of Fuse: physics Bomberman rules, bots and data collection"
+requires-python = ">=3.12"
+dependencies = ["numpy"]
+
+[build-system]
+requires = ["maturin>=1.16,<2"]
+build-backend = "maturin"
+
+[tool.maturin]
+profile = "release"
+features = ["pyo3/extension-module"]
+
+[tool.uv]
+# Rebuild the extension when Rust sources change.
+cache-keys = [{ file = "pyproject.toml" }, { file = "Cargo.toml" }, { file = "Cargo.lock" }, { file = "src/**/*.rs" }]

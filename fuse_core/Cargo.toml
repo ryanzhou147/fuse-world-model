@@ -1,0 +1,17 @@
+[package]
+name = "fuse_core"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "fuse_core"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+pyo3 = "0.30"
+numpy = "0.30"
+rayon = "1.12"
+
+[profile.release]
+codegen-units = 1
+lto = "thin"

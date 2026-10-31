@@ -1,0 +1,47 @@
+[project]
+name = "bomberwm"
+version = "0.1.0"
+description = "Fuse: a playable multiplayer world model of physics Bomberman"
+readme = "README.md"
+authors = [
+    { name = "Ryan Zhou", email = "ryanawesome888@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "fuse-core",
+    "numpy>=2.5.4",
+    "pillow>=13.0.0",
+    "torch>=2.15.0",
+    "wandb>=0.31.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.12.21,<0.13.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-xdist>=3.8.0",
+    "ruff>=0.17.3",
+]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "NPY"]
+
+[tool.ruff.lint.isort]
+known-third-party = ["wandb"]  # not the local wandb/ folder of offline runs
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.uv.workspace]
+members = [
+    "fuse_core",
+]
+
+[tool.uv.sources]
+fuse-core = { workspace = true }
