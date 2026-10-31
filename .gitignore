@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+/data/
+/runs/
+/outputs/
+/results/
+*.gif
+!docs/demo.gif
+/wandb/
+/logs/
+fuse_core/target/
+node_modules/
