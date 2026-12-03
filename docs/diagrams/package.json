@@ -1,0 +1,6 @@
+{
+  "name": "fuse-diagrams",
+  "private": true,
+  "description": "Renders the .excalidraw figures to SVG using the same roughjs Excalidraw draws with.",
+  "dependencies": { "roughjs": "4.6.6" }
+}
