@@ -19,6 +19,9 @@ from bomberwm.wm.rollout import memory_latent, next_frame
 
 BOT = -1  # a key that gives the seat to the rule bots
 HUD_MISS = 1  # ticks a seat may stay unfound and still show as alive
+# ticks a bot may stay unfound before bury_lost counts it as dead. A short miss (a smeared sprite)
+# must not freeze a bot: frozen bots died next to their own bombs (public log: 117 of 161 deaths)
+BURY = GIVE_UP
 STEER = 2  # steps (8 px, half a cell) a turn may come early: the bomber walks to the opening
 CELL = 16 * QPX  # one cell in qpx
 AXIS = {UP: (1, -1), DOWN: (1, 1), LEFT: (0, -1), RIGHT: (0, 1)}  # key: (axis of pos, sign)
@@ -122,10 +125,10 @@ class LiveGame:
         return (self.misses[0] > HUD_MISS).cpu().numpy() & self._true_latent()["alive"][-1]
 
     def bury_lost(self) -> None:
-        """Count the bombers that the model lost as dead: the model drew them dying (mostly in a
-        flame). From the next step they play STOP in the true game, as a dead seat does, and
-        their HUD head stays grey even if the model draws them again."""
-        self.gone |= self.lost()
+        """Count the bombers that track has not found for more than BURY ticks as dead: the model
+        drew them dying (mostly in a flame). From the next step they play STOP in the true game,
+        as a dead seat does, and their HUD head stays grey even if the model draws them again."""
+        self.gone |= (self.misses[0] > BURY).cpu().numpy() & self._true_latent()["alive"][-1]
 
     def alive(self) -> np.ndarray:
         """(4,) the bombers alive in the true game."""
@@ -143,6 +146,10 @@ class LiveGame:
         if keys.shape != (4,) or ((keys < BOT) | (keys > BOMB)).any():
             raise ValueError(f"keys must be 4 actions from {BOT} (bot) to {BOMB}, got {keys}")
         act = np.where(keys == BOT, self.bots, keys).astype(np.int8)
+        # a bot that the model lost (not buried yet) may run, but it lays no bomb that the model
+        # may not draw
+        unseen = (keys == BOT) & (self.misses[0] > HUD_MISS).cpu().numpy()
+        act = np.where(unseen & (act == BOMB), STOP, act).astype(np.int8)
         # a dead seat plays STOP, as in the data (the game ignores its keys)
         live = self._true_latent()["alive"][-1] & ~self.gone
         act = np.where(live, act, STOP).astype(np.int8)

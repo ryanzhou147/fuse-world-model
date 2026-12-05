@@ -9,7 +9,7 @@ at 10 latents per second when the GPU keeps up, and shows each latent's 2 frames
 A seat belongs to one page (its random id) while that page sends keys. --public serves strangers
 (scripts/public_play.sh puts it behind Tailscale Funnel): no R and no T (no true game), when the
 model loses a person's bomber it starts again from the true game (LiveGame.resync) and a bot that
-it loses counts as dead (bury_lost), a new round starts by itself when a team has no bomber left,
+it loses counts as dead after 0.8 s, a new round starts by itself when a team has no bomber left,
 or no person has one, at most MAX_VIEWERS pages watch at once, errors show no traceback, a log
 line tells why each round ends, and GET /status (JSON, any origin) tells the demo site whether to
 show Play.
@@ -257,7 +257,7 @@ class Lobby:
         """One step of the game, its frames put on show 1 tick apart while the next step runs.
         --public: when the model loses a person's bomber, it starts again from the true game
         (LiveGame.resync), so people play until they die in the true game; a bot that it loses
-        counts as dead (bury_lost). The round ends when a team (bombers 1 and 3, or 2 and 4) has no
+        dies after 16 ticks (BURY). The round ends when a team (bombers 1 and 3, or 2 and 4) has no
         bomber left, or no person has one; the next game starts ROUND_PAUSE s later."""
         tic = time.monotonic()
         with self.lock:

@@ -7,7 +7,7 @@ from bomberwm.env.config import BOMB, DOWN, LEFT, RIGHT, STOP, UP
 from bomberwm.env.sprites import TILE
 from bomberwm.env.views import GameConfig
 from bomberwm.wm.model import NO_ACTION, WMConfig, patchify_views
-from bomberwm.wm.play import BOT, HUD_MISS, LiveGame
+from bomberwm.wm.play import BOT, BURY, HUD_MISS, LiveGame
 
 
 class CopyModel:
@@ -104,6 +104,9 @@ def test_a_bomber_the_model_lost_plays_as_dead():
     assert not s.lost().any()  # the model draws the true arena, so track finds every bomber
     s.misses[0, 1] = HUD_MISS + 1  # as if track lost bomber 1
     assert s.lost().tolist() == [False, True, False, False]
+    s.bury_lost()  # a short miss: it plays on
+    assert not s.gone.any()
+    s.misses[0, 1] = BURY + 1
     s.bury_lost()
     s.misses = torch.zeros_like(s.misses)  # the model draws it again: it stays dead
     views, true = s.step([BOT, RIGHT, BOT, BOT])
