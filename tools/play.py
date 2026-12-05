@@ -7,11 +7,12 @@ board beside the model (a check: by default the page shows only the model). A se
 for KEEP s goes back to the rule bots. The keys get corner help (LiveGame.steer). The game steps
 at 10 latents per second when the GPU keeps up, and shows each latent's 2 frames (20 per second).
 A seat belongs to one page (its random id) while that page sends keys. --public serves strangers
-(scripts/public_play.sh puts it behind Tailscale Funnel): no R, when the model loses a person's
-bomber it starts again from the true game (LiveGame.resync) and a bot that it loses counts as
-dead (bury_lost), a new round starts by itself when a team has no bomber left, or no person has
-one, at most MAX_VIEWERS pages watch at once, errors show no traceback, a log line tells why
-each round ends, and GET /status (JSON, any origin) tells the demo site whether to show Play.
+(scripts/public_play.sh puts it behind Tailscale Funnel): no R and no T (no true game), when the
+model loses a person's bomber it starts again from the true game (LiveGame.resync) and a bot that
+it loses counts as dead (bury_lost), a new round starts by itself when a team has no bomber left,
+or no person has one, at most MAX_VIEWERS pages watch at once, errors show no traceback, a log
+line tells why each round ends, and GET /status (JSON, any origin) tells the demo site whether to
+show Play.
 
 Run: uv run python tools/play.py CKPT [--host 100.x.y.z for Tailscale] [--public]
 """
@@ -79,7 +80,7 @@ const header = () => document.getElementById("h").textContent =
   ? `You are bomber ${seat}. ${KEYS_HELP} 0 gives it back.`
   : TOUCH ? "Watching live. Playing needs a keyboard."
   : "Press 1, 2, 3 or 4 to play that bomber (1 2 on top, 3 4 below).") +
-  (truth ? " Right: the real game. T hides it." : " T shows the real game.");
+  (PUBLIC ? "" : truth ? " Right: the real game. T hides it." : " T shows the real game.");
 header();
 // e.code names the physical key, so Shift and Caps Lock do not change it.
 const KEYS = {ArrowUp: 1, KeyW: 1, ArrowDown: 2, KeyS: 2,
@@ -106,7 +107,7 @@ addEventListener("keydown", e => {
     held.length = 0; moves(); seat = Number(e.code.slice(5)); taken = 0; header();
   }
   if (e.code === "KeyR" && !e.repeat && !PUBLIC) fetch("/reset", {method: "POST"});
-  if (e.code === "KeyT" && !e.repeat) {
+  if (e.code === "KeyT" && !e.repeat && !PUBLIC) {
     truth = !truth; header(); document.body.classList.toggle("truth", truth);
     if (!truth) for (const id of ["b", "bc"]) document.getElementById(id).hidden = true;
   }
@@ -440,7 +441,7 @@ def handler(lobby: Lobby, page: str):
                                   [("Access-Control-Allow-Origin", "*")])  # fmt: skip
             query = parse_qs(url.query)
             who = query.get("id", [""])[0]
-            if url.path == "/board":
+            if url.path == "/board" and not lobby.public:  # it shows the true game
                 if not PAGE_ID.fullmatch(who):
                     return self._send(400, b"id must be 8 to 32 of a-z and 0-9", "text/plain")
                 if not lobby.watch(who, self._addr()):
@@ -464,7 +465,8 @@ def handler(lobby: Lobby, page: str):
                 return self._send(500, msg, "text/plain")
             if not lobby.watch(who, self._addr()):
                 return self._send(503, FULL, "text/plain")
-            img, done, count = lobby.image(seat, after, query.get("truth") == ["1"], who)
+            truth = query.get("truth") == ["1"] and not lobby.public  # strangers see only the model
+            img, done, count = lobby.image(seat, after, truth, who)
             headers = [("X-Done", str(int(done))), ("X-Rate", f"{lobby.rate:.1f}"),
                        ("X-Step", str(count)), ("X-People", str(sum(lobby.people())))]  # fmt: skip
             if img is None:  # no new frame for this page in WAIT s (a game over, or a script)

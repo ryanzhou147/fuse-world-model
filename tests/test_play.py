@@ -225,6 +225,10 @@ def test_a_private_lobby_lets_one_address_play_all_four_bombers():
     assert all(lobby.key(s, [1], f"pagea00{s}", "1.1.1.1") for s in range(4))
 
 
+def png_width(png: bytes) -> int:
+    return int.from_bytes(png[16:20], "big")  # the IHDR width
+
+
 def test_the_public_server_refuses_reset_and_taken_seats_and_tells_its_status(monkeypatch):
     monkeypatch.setattr(play.time, "monotonic", Clock())  # no repeat frame within WAIT
     lobby = play.Lobby(FakeGame, public=True)
@@ -256,14 +260,18 @@ def test_the_public_server_refuses_reset_and_taken_seats_and_tells_its_status(mo
             assert r.headers["Access-Control-Allow-Origin"] == "*"
             assert json.loads(r.read()) == {"players": 1, "viewers": 0, "full": False}
         frame = base + "/frame?seat=0&after=-1&id=pagea001"
-        assert urllib.request.urlopen(frame).status == 200
+        with urllib.request.urlopen(frame) as r:
+            assert r.status == 200
+            model_only = png_width(r.read())
+        with urllib.request.urlopen(base + "/frame?seat=0&after=-1&truth=1&id=pagec003") as r:
+            assert png_width(r.read()) == model_only  # strangers never get the true game beside it
         with urllib.request.urlopen(frame) as r:  # no new frame in WAIT s: no image, but the state
             assert r.status == 204 and r.headers["X-Done"] == "0" and not r.read()
         try:
-            urllib.request.urlopen(base + "/board")  # a board needs a page id
-            raise AssertionError("/board must refuse a request without an id")
+            urllib.request.urlopen(base + "/board?id=pagea001")
+            raise AssertionError("/board must not exist for strangers: it shows the true game")
         except urllib.error.HTTPError as e:
-            assert e.code == 400
+            assert e.code == 404
         monkeypatch.setattr(play, "RATE", 0)  # no budget: every request is one too many
         assert post("/key", "pagea001,1,4") == 429
     finally:
