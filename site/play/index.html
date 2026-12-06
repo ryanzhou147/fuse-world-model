@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<base href="/play/">  <!-- /play without the slash must load these files too -->
+<title>Play Fuse</title>
+<meta name="description" content="Play Bomberman inside a world model. The 31.5M-parameter model runs on your GPU in the browser.">
+<meta name="theme-color" content="#000000">
+<link rel="icon" href="/favicon.png">
+<style>
+:root { color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin: 0; background: #000; color: #efefef; font: 15px/1.5 Inter, system-ui, sans-serif;
+  min-height: 100svh; padding: 16px; display: grid; justify-items: center; align-content: start;
+  gap: 10px; text-align: center; }
+a { color: inherit; }
+p { margin: 0; color: rgb(239 239 239 / 0.75); max-width: 60ch; }
+canvas { image-rendering: pixelated; display: block; background: #000;
+  width: min(100%, calc((100svh - 140px) * 144 / 160)); }
+canvas.grid { width: min(100%, calc((100svh - 140px) * 288 / 320)); }
+progress { width: min(100%, 360px); accent-color: #efefef; }
+#load { display: grid; gap: 8px; justify-items: center; margin-top: 20vh; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<p id="h">Loading the model.</p>
+<div id="load"><progress id="bar" max="1" value="0"></progress><p id="what"></p></div>
+<canvas id="c" width="144" height="160" hidden></canvas>
+<p id="s"></p>
+<script type="module" src="main.js"></script>
+</body>
+</html>

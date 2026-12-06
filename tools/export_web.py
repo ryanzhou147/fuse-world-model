@@ -135,6 +135,7 @@ def main() -> None:
     cfg = GameConfig()
     meta = {
         "window": window,
+        "onnx_bytes": (args.out / "fuse.onnx").stat().st_size,  # for the download bar
         "memory": model.cfg.memory,
         "atlas": atlases(args.out / "atlas.bin"),
         "game": {"max_ticks": cfg.max_ticks, "ticks_per_second": cfg.ticks_per_second},  # the HUD
