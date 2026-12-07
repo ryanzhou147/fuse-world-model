@@ -8,7 +8,7 @@
 export const S = 272, F = 2, TILE = 16, VIEW = 144, HALF = 72, QPX = 4;
 export const STOP = 0, UP = 1, DOWN = 2, LEFT = 3, RIGHT = 4, BOMB = 5, NO_ACTION = 6, BOT = -1;
 const HUD_MISS = 1;  // ticks a seat may stay unfound and still show as alive (play.py)
-const REDRAWS = 1, COVER_REACH = 4;  // more draws while a live bomber is unfound; play.py
+const REDRAWS = 1, COVER_REACH = 4, LOOSE = 0.08;  // play.py
 const GIVE_UP = 16, SEARCH = 8, STEP = 4, MISS = 0.05;  // canvas.py
 const STEER = 2, CELL = 16 * QPX;
 const AXIS = {[UP]: [1, -1], [DOWN]: [1, 1], [LEFT]: [0, -1], [RIGHT]: [0, 1]};
@@ -54,7 +54,7 @@ function bomberSprites(agent) {
  * last place, the best facing at each offset, offsets in row order (dy, then dx) and the first
  * best kept. Errors are mean squared [0, 1] colours over the sprite's opaque pixels, outside the
  * arena black. A seat whose best error is above MISS keeps its last place. */
-export function findBombers(arena, last, reach, sprites) {
+export function findBombers(arena, last, reach, sprites, miss = MISS) {
   const px = [], found = [];
   for (let i = 0; i < 4; i++) {
     const [lx, ly] = last[i], r = reach[i];
@@ -65,8 +65,8 @@ export function findBombers(arena, last, reach, sprites) {
         for (let f = 0; f < 4; f++) {
           const {at, rgb} = sprites[i * 4 + f];
           const scale = 255 * 255 * at.length * 3;
-          // only a match at or below MISS counts, and only one better than the best so far
-          const stop = Math.min(best, MISS) * scale;
+          // only a match at or below miss counts, and only one better than the best so far
+          const stop = Math.min(best, miss) * scale;
           let sum = 0, k = 0;
           for (; k < at.length; k++) {
             const y = top + (at[k] >> 4), x = left + (at[k] & 15);
@@ -82,8 +82,8 @@ export function findBombers(arena, last, reach, sprites) {
         }
       }
     }
-    found.push(best <= MISS);
-    px.push(best <= MISS ? [lx + mx, ly + my] : [lx, ly]);
+    found.push(best <= miss);
+    px.push(best <= miss ? [lx + mx, ly + my] : [lx, ly]);
   }
   return {px, found};
 }
@@ -255,12 +255,14 @@ export class LiveGame {
     return want;
   }
 
-  /** A live bomber that is unfound but that the true arena (truth) does not show either takes
-   * its true place, found: LiveGame._uncover. alive: the seats that count, as for the redraw. */
-  uncover(last, misses, truth, alive) {
-    const at = this.truePx(F - 1);
-    const {found} = findBombers(truth, at, [0, 1, 2, 3].map(() => COVER_REACH), this.sprites);
-    const covered = misses.map((m, i) => m > 0 && alive[i] && !found[i]);
+  /** A live bomber that is unfound takes its true place, found, when the true arena (truth)
+   * does not show it either or the model's frame (drawn) shows it there worn: LiveGame._uncover.
+   * alive: the seats that count, as for the redraw. */
+  uncover(last, misses, truth, drawn, alive) {
+    const at = this.truePx(F - 1), reach = [0, 1, 2, 3].map(() => COVER_REACH);
+    const {found: shown} = findBombers(truth, at, reach, this.sprites);
+    const {found: worn} = findBombers(drawn, at, reach, this.sprites, LOOSE);
+    const covered = misses.map((m, i) => m > 0 && alive[i] && (!shown[i] || worn[i]));
     return {last: last.map((p, i) => covered[i] ? at[i] : p),
             misses: misses.map((m, i) => covered[i] ? 0 : m)};
   }
@@ -315,7 +317,7 @@ export class LiveGame {
       let last = tracked.px[F - 1], misses = tracked.misses;
       if (unfound(misses)) {
         truth ??= this.trueArena(F - 1);
-        ({last, misses} = this.uncover(last, misses, truth, now));
+        ({last, misses} = this.uncover(last, misses, truth, frames[F - 1], now));
       }
       const lose = unfound(misses);
       if (!best || lose < best.lose) best = {lose, frames, screen, px: tracked.px, last, misses};

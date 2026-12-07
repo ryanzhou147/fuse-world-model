@@ -30,6 +30,7 @@ HIDE, HIDDEN = (30, 50), 2  # steps in which the model "loses" bot 2: its sprite
 FLAKY = (55, 60)  # steps in which the first draw loses bot 3 and the second does not
 TIE = (60, 65)  # steps in which the first draw loses bot 3 and the second bot 2: the first stays
 COVER, COVERED = (90, 110), 1  # steps in which the true arena too does not show bot 1
+WORN, WEAR = (112, 118), 72  # steps in which the model draws bot 3 WEAR levels brighter
 
 
 def blank(arena, px) -> None:
@@ -55,6 +56,10 @@ class TrueArena:  # tests/test_wm_play.py's TrueArena with a memory: it keeps th
         arena, pos = s.draw.arena(s._true_latent()), s._true_latent()["pos"] // 4  # (F, S, S, 3)
         for seat in hide:
             blank(arena, pos[:, seat])
+        if WORN[0] <= n < WORN[1]:  # worn: above MISS but within LOOSE of its sprite
+            for f, (bx, by) in enumerate(pos[:, 3]):
+                tile = arena[f, max(0, by - 8) : by + 8, max(0, bx - 8) : bx + 8]
+                tile[:] = (tile.int() + WEAR).clamp(max=255).byte()
         for seat in last:
             blank(arena[-1:], pos[-1:, seat])
         arena = arena[None, None, :, None].float() / 127.5 - 1
@@ -96,7 +101,7 @@ def test_the_browser_game_plays_as_live_game(tmp_path):
     job = {"wasm": str(wasm()), "atlas": str(tmp_path / "atlas.bin"),
            "meta": str(tmp_path / "meta.json"), "seed": seed, "plan": keys,
            "resync": RESYNC, "hide": HIDE, "hidden": HIDDEN, "flaky": FLAKY, "tie": TIE,
-           "cover": COVER, "covered": COVERED}  # fmt: skip
+           "cover": COVER, "covered": COVERED, "worn": WORN, "wear": WEAR}  # fmt: skip
     run = subprocess.run(["node", str(ROOT / "tests/web_check.mjs")], input=json.dumps(job),
                          capture_output=True, text=True, check=True)  # fmt: skip
     js = [json.loads(line) for line in run.stdout.splitlines()]
@@ -112,7 +117,7 @@ def test_the_browser_game_plays_as_live_game(tmp_path):
         return arena
 
     s.draw.arena = covered
-    k, uncovered, redrawn = 0, 0, {"flaky": 0, "tie": 0}
+    k, uncovered, redrawn = 0, 0, {"flaky": 0, "tie": 0, "worn": 0}
     for k, held in enumerate(keys):
         if s.done:
             break
@@ -141,6 +146,9 @@ def test_the_browser_game_plays_as_live_game(tmp_path):
         if COVER[0] < n < COVER[1] and alive[COVERED]:  # unfound, but the true arena hides it too
             assert misses[COVERED] == 0 and model.draws == 1  # no redraw for it
             uncovered += 1
+        if WORN[0] < n < WORN[1] and alive[3]:  # worn but at its true place: found, no redraw
+            assert misses[3] == 0 and model.draws == 1
+            redrawn["worn"] += 1
     assert len(js) == k + 1 and k > RESYNC and uncovered > 10 and min(redrawn.values()) >= 4
     assert any(m > 0 for m in js[-1]["misses"])  # a bomber died: its seat was searched for
     assert any(line["lost"][HIDDEN] for line in js[:RESYNC])  # the hidden bot was lost

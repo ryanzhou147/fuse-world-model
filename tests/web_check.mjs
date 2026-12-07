@@ -1,8 +1,8 @@
 // Plays one game with site/play/game.js and fuse_web.wasm for tests/test_web.py: the "model"
 // draws the true arena, as tests/test_wm_play.py's TrueArena. Reads {wasm, atlas, meta, seed,
-// plan, resync, hide, hidden, flaky, tie, cover, covered} as JSON on stdin; prints one JSON line
-// per step: the actions, hashes of the views and of the model's context, the tracked bombers, the
-// misses, the lost seats and the model's draws.
+// plan, resync, hide, hidden, flaky, tie, cover, covered, worn, wear} as JSON on stdin; prints
+// one JSON line per step: the actions, hashes of the views and of the model's context, the
+// tracked bombers, the misses, the lost seats and the model's draws.
 import {createHash} from "node:crypto";
 import {readFileSync} from "node:fs";
 import {BOMB, BOT, LiveGame, atlases, loadWasm} from "../site/play/game.js";
@@ -20,6 +20,13 @@ const sha = (...parts) => {
 let game, step = 0, draws = 0;
 const S = 272;
 const within = ([a, b]) => a <= game.steps && game.steps < b;
+const wear = (arena, [x, y], add) => {  // the tile over px (x, y) add levels brighter
+  for (let r = Math.max(0, y - 8); r < Math.min(S, y + 8); r++) {
+    for (let o = (r * S + Math.max(0, x - 8)) * 3; o < (r * S + Math.min(S, x + 8)) * 3; o++) {
+      arena[o] = Math.min(255, arena[o] + add);
+    }
+  }
+};
 const blank = (arena, [x, y]) => {  // a black tile over px (x, y)
   for (let r = Math.max(0, y - 8); r < Math.min(S, y + 8); r++) {
     arena.fill(0, (r * S + Math.max(0, x - 8)) * 3, (r * S + Math.min(S, x + 8)) * 3);
@@ -39,6 +46,7 @@ const model = async () => {
   for (let f = 0; f < 2; f++) {
     const arena = game.trueArena(f);
     for (const seat of f === 1 ? [...hide, ...last] : hide) blank(arena, game.truePx(f)[seat]);
+    if (within(job.worn)) wear(arena, game.truePx(f)[3], job.wear);
     out.set(arena, f * S * S * 3);
   }
   return out;

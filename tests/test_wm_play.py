@@ -6,8 +6,9 @@ from bomberwm.data.frames import ViewRenderer
 from bomberwm.env.config import BOMB, DOWN, LEFT, RIGHT, STOP, UP
 from bomberwm.env.sprites import TILE
 from bomberwm.env.views import QPX, GameConfig
+from bomberwm.wm.canvas import find_bombers
 from bomberwm.wm.model import NO_ACTION, WMConfig, patchify_views
-from bomberwm.wm.play import BOT, HUD_MISS, LiveGame
+from bomberwm.wm.play import BOT, HUD_MISS, LOOSE, LiveGame
 
 
 class CopyModel:
@@ -117,6 +118,46 @@ def hide_seat(arena, fr, seat):
     for f, (x, y) in enumerate(fr["pos"][:, seat] // QPX):
         out[f, max(0, y - 8) : y + 8, max(0, x - 8) : x + 8] = 0
     return out
+
+
+WEAR = 72  # levels brighter: each seat's sprite is then above MISS but within LOOSE
+
+
+def wear_seat(arena, fr, seat):
+    """arena (F, S, S, 3) with the tile over the seat's true place WEAR levels brighter."""
+    out = arena.clone()
+    for f, (x, y) in enumerate(fr["pos"][:, seat] // QPX):
+        tile = out[f, max(0, y - 8) : y + 8, max(0, x - 8) : x + 8]
+        tile[:] = (tile.int() + WEAR).clamp(max=255).to(out.dtype)
+    return out
+
+
+def test_a_bomber_the_model_draws_worn_at_its_true_place_stays_found():
+    import torch
+
+    class Worn(TrueArena):  # draws bomber 2 worn, at its true place
+        calls = 0
+
+        def __call__(self, x, t, actions):
+            self.calls += 1
+            out = super().__call__(x, t, actions)
+            fr = self.session._true_latent()
+            arena = wear_seat(self.session.draw.arena(fr), fr, 2)[None, None, :, None]
+            out[:, -1] = patchify_views(arena.float() / 127.5 - 1, 16)[:, 0]
+            return out
+
+    model = Worn()
+    s = model.session = LiveGame(model, 4, 1, 0, "cpu")
+    for _ in range(3):
+        s.step([BOT] * 4)
+        fr = s._true_latent()
+        true_px = torch.as_tensor(fr["pos"][-1:]).long() // QPX
+        worn, reach = torch.as_tensor(s.boards[0][-1])[None], torch.full((1, 4), 4)
+        assert not find_bombers(worn, true_px, s.sprites, reach)[1][0, 2]  # the tracker misses it
+        assert find_bombers(worn, true_px, s.sprites, reach, LOOSE)[1][0, 2]
+        assert not s.lost().any() and s.misses[0, 2] == 0
+        assert s.bombers[0, 2].tolist() == true_px[0, 2].tolist()
+    assert model.calls == 3  # no redraw
 
 
 def test_a_draw_that_loses_a_live_bomber_is_drawn_again():

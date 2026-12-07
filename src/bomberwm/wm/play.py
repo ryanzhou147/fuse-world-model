@@ -24,6 +24,9 @@ HUD_MISS = 1  # ticks a seat may stay unfound and still show as alive
 # of steps drew again.
 REDRAWS = 1
 COVER_REACH = 4  # px around a bomber's true place where the true arena must show its sprite
+# A sprite error up to this at the true place is a worn bomber, but there (above MISS, the
+# tracker's limit): on 256 new bot rounds 5.87 -> 5.45 resyncs a minute.
+LOOSE = 0.08
 STEER = 2  # steps (8 px, half a cell) a turn may come early: the bomber walks to the opening
 CELL = 16 * QPX  # one cell in qpx
 AXIS = {UP: (1, -1), DOWN: (1, 1), LEFT: (0, -1), RIGHT: (0, 1)}  # key: (axis of pos, sign)
@@ -119,15 +122,17 @@ class LiveGame:
         bar = view_hud({"tick": tick, "alive": alive}, self.draw.cfg)
         return torch.as_tensor(bar, device=self.dev)
 
-    def _uncover(self, last, misses, alive, fr: dict, arena: torch.Tensor):
-        """A live bomber that is unfound but that the true arena does not show either (another
-        bomber stands in front of it) takes its true place, found: no resync can show it (X36b).
-        last (1, 4, 2) px and misses (1, 4) of track, alive (1, 4) the seats that count (as the
-        redraw), arena (S, S, 3) the true newest frame."""
+    def _uncover(self, last, misses, alive, fr: dict, arena: torch.Tensor, drawn: torch.Tensor):
+        """A live bomber that is unfound takes its true place, found, when no resync would show
+        it better: the true arena does not show it either (another bomber stands in front of it),
+        or the model draws it there, worn (sprite error up to LOOSE). last (1, 4, 2) px and misses
+        (1, 4) of track, alive (1, 4) the seats that count (as the redraw), arena and drawn
+        (S, S, 3) uint8 the true and the model's newest frame."""
         true_px = torch.as_tensor(fr["pos"][-1:], device=self.dev).long() // QPX
         reach = torch.full_like(misses, COVER_REACH)
         _, shown = find_bombers(arena[None], true_px, self.sprites, reach)
-        covered = (misses > 0) & alive & ~shown
+        _, worn = find_bombers(drawn[None], true_px, self.sprites, reach, LOOSE)
+        covered = (misses > 0) & alive & (~shown | worn)
         return torch.where(covered[..., None], true_px, last), torch.where(covered, 0, misses)
 
     def lost(self) -> np.ndarray:
@@ -175,18 +180,18 @@ class LiveGame:
             fogged, px, misses = fog_latent(
                 new, self.bombers, self.model.cfg, self.sprites, self.misses
             )
-            last, misses = self._uncover(px[:, -1], misses, alive, fr, true_arena[-1])
+            arena = unpatchify_views(new, self.model.cfg)[0, 0, :, 0]  # (F, S, S, 3)
+            arena = ((arena + 1) * 127.5).round().clamp(0, 255).to(torch.uint8)
+            last, misses = self._uncover(px[:, -1], misses, alive, fr, true_arena[-1], arena[-1])
             unfound = int(((misses > 0) & alive).sum())
             if best is None or unfound < best[0]:
-                best = (unfound, new, fogged, px, last, misses)
+                best = (unfound, arena, fogged, px, last, misses)
             if not unfound:
                 break
-        _, new, fogged, px, self.bombers, self.misses = best
+        _, arena, fogged, px, self.bombers, self.misses = best
         self.latents = torch.cat([hist, fogged], 1)
         self.latents = self.latents[:, -(self.window - 1 + memory) :]
         self.into = into[:, -(self.window - 1) :]
-        frames = unpatchify_views(new, self.model.cfg)[0, 0, :, 0]  # (F, S, S, 3)
-        arena = ((frames + 1) * 127.5).round().clamp(0, 255).to(torch.uint8)
         self.boards = (arena.cpu().numpy(), true_arena.cpu().numpy())
         cut = crop_views(arena, px[0])  # the views cut where the bombers are, under a drawn HUD
         img = torch.cat([self._hud()[:, None].expand(-1, 4, -1, -1, -1), cut], 2)
