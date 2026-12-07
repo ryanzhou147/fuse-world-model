@@ -1,7 +1,8 @@
 // Plays one game with site/play/game.js and fuse_web.wasm for tests/test_web.py: the "model"
 // draws the true arena, as tests/test_wm_play.py's TrueArena. Reads {wasm, atlas, meta, seed,
-// plan, resync, hide, hidden} as JSON on stdin; prints one JSON line per step: the actions, hashes
-// of the views and of the model's context, the tracked bombers, the misses and the lost seats.
+// plan, resync, hide, hidden, flaky, tie} as JSON on stdin; prints one JSON line
+// per step: the actions, hashes of the views and of the model's context, the tracked bombers, the
+// misses, the lost seats and the model's draws.
 import {createHash} from "node:crypto";
 import {readFileSync} from "node:fs";
 import {BOMB, BOT, LiveGame, atlases, loadWasm} from "../site/play/game.js";
@@ -16,18 +17,28 @@ const sha = (...parts) => {
   return h.digest("hex");
 };
 
-let game;
+let game, step = 0, draws = 0;
 const S = 272;
-const model = async () => {  // the true arena; bot job.hidden is not drawn in job.hide steps
+const within = ([a, b]) => a <= game.steps && game.steps < b;
+const blank = (arena, [x, y]) => {  // a black tile over px (x, y)
+  for (let r = Math.max(0, y - 8); r < Math.min(S, y + 8); r++) {
+    arena.fill(0, (r * S + Math.max(0, x - 8)) * 3, (r * S + Math.min(S, x + 8)) * 3);
+  }
+};
+// the true arena; bot job.hidden is not drawn in job.hide steps; in the last frame, bot 3 is not
+// drawn in the first draw of job.flaky steps, and in job.tie steps the first draw drops bot 3 and
+// the second bot 2
+const model = async () => {
+  draws = game.steps === step ? draws + 1 : 1;
+  step = game.steps;
+  const hide = [], last = [];
+  if (within(job.hide)) hide.push(job.hidden);
+  if (within(job.flaky) && draws === 1) last.push(3);
+  if (within(job.tie)) last.push(draws === 1 ? 3 : 2);
   const out = new Uint8Array(2 * S * S * 3);
   for (let f = 0; f < 2; f++) {
     const arena = game.trueArena(f);
-    if (job.hide[0] <= game.steps && game.steps < job.hide[1]) {
-      const [x, y] = game.truePx(f)[job.hidden];
-      for (let r = Math.max(0, y - 8); r < Math.min(S, y + 8); r++) {
-        arena.fill(0, (r * S + Math.max(0, x - 8)) * 3, (r * S + Math.min(S, x + 8)) * 3);
-      }
-    }
+    for (const seat of f === 1 ? [...hide, ...last] : hide) blank(arena, game.truePx(f)[seat]);
     out.set(arena, f * S * S * 3);
   }
   return out;
@@ -41,6 +52,6 @@ for (const [k, held] of job.plan.entries()) {
   console.log(JSON.stringify({
     act: game.into.at(-1),
     views: sha(...frames.flat()), ctx: sha(game.ctx), bombers: game.bombers,
-    misses: game.misses, lost: game.lost(),
+    misses: game.misses, lost: game.lost(), draws,
   }));
 }

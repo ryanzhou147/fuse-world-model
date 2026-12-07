@@ -8,6 +8,7 @@
 export const S = 272, F = 2, TILE = 16, VIEW = 144, HALF = 72, QPX = 4;
 export const STOP = 0, UP = 1, DOWN = 2, LEFT = 3, RIGHT = 4, BOMB = 5, NO_ACTION = 6, BOT = -1;
 const HUD_MISS = 1;  // ticks a seat may stay unfound and still show as alive (play.py)
+const REDRAWS = 1;  // more draws while a live bomber is unfound (play.py)
 const GIVE_UP = 16, SEARCH = 8, STEP = 4, MISS = 0.05;  // canvas.py
 const STEER = 2, CELL = 16 * QPX;
 const AXIS = {[UP]: [1, -1], [DOWN]: [1, 1], [LEFT]: [0, -1], [RIGHT]: [0, 1]};
@@ -291,13 +292,24 @@ export class LiveGame {
     else ctx.set(this.latents[0]);
     for (let k = 1; k < c; k++) ctx.set(this.latents[k], k * LATENT);
     this.ctx = ctx;  // for the tests
-    // the model's frames, and the same frames for the screen (export_web.py: sprite colours)
-    const out = await this.model(ctx, c, Int32Array.from(into.flat()));
-    const raw = out.frames ?? out, screen = out.shown ?? raw;
-    const frames = [0, 1].map(f => raw.subarray(f * FRAME, (f + 1) * FRAME));
+    // the model's frames, and the same frames for the screen (export_web.py: sprite colours),
+    // drawn again while a live bomber is unfound in them (LiveGame.step)
+    const now = this.alive().map((a, i) => a && this.misses[i] <= HUD_MISS);  // as play.py
+    const unfound = m => m.filter((x, i) => x > 0 && now[i]).length;
+    let best = null;
+    for (let n = 0; n <= REDRAWS; n++) {
+      const out = await this.model(ctx, c, Int32Array.from(into.flat()));
+      const raw = out.frames ?? out, screen = out.shown ?? raw;
+      const frames = [0, 1].map(f => raw.subarray(f * FRAME, (f + 1) * FRAME));
+      const tracked = track(frames, this.bombers, this.misses, this.sprites);
+      const last = tracked.px[F - 1], misses = tracked.misses;
+      const lose = unfound(misses);
+      if (!best || lose < best.lose) best = {lose, frames, screen, px: tracked.px, last, misses};
+      if (!lose) break;
+    }
+    const {frames, screen, px, misses} = best;
     const shown = [0, 1].map(f => screen.subarray(f * FRAME, (f + 1) * FRAME));
-    const {px, misses} = track(frames, this.bombers, this.misses, this.sprites);
-    this.bombers = px[F - 1];
+    this.bombers = best.last;
     this.misses = misses;
     const fogged = new Uint8Array(LATENT);
     for (let f = 0; f < F; f++) fogged.set(fog(frames[f], px[f]), f * FRAME);

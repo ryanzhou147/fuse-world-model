@@ -19,6 +19,10 @@ from bomberwm.wm.rollout import memory_latent, next_frame
 
 BOT = -1  # a key that gives the seat to the rule bots
 HUD_MISS = 1  # ticks a seat may stay unfound and still show as alive
+# More draws of a latent (new noise) while a live bomber is unfound in it: most lost bombers start
+# as one bad draw. Alone, 1 redraw took 64 bot rounds from 6.67 to 5.50 resyncs a minute, and 1.7%
+# of steps drew again.
+REDRAWS = 1
 STEER = 2  # steps (8 px, half a cell) a turn may come early: the bomber walks to the opening
 CELL = 16 * QPX  # one cell in qpx
 AXIS = {UP: (1, -1), DOWN: (1, 1), LEFT: (0, -1), RIGHT: (0, 1)}  # key: (axis of pos, sign)
@@ -150,17 +154,27 @@ class LiveGame:
             p = hist.shape[1] - ctx.shape[1]
             first = memory_latent(hist[:, max(0, p - memory) : p + 1], self.model.cfg)
             ctx = torch.cat([first, ctx[:, 1:]], 1)
-        new = next_frame(self.model, ctx, into, self.steps, self.gen)
-        fogged, px, self.misses = fog_latent(
-            new, self.bombers, self.model.cfg, self.sprites, self.misses
-        )
-        self.bombers = px[:, -1]
+        true_arena = self.draw.arena(fr)
+        # a bomber lost before this step (play without resync) gets no redraws: it stays lost
+        alive = torch.as_tensor(fr["alive"][-1:], device=self.dev) & (self.misses <= HUD_MISS)
+        best = None
+        for _ in range(REDRAWS + 1):
+            new = next_frame(self.model, ctx, into, self.steps, self.gen)
+            fogged, px, misses = fog_latent(
+                new, self.bombers, self.model.cfg, self.sprites, self.misses
+            )
+            unfound = int(((misses > 0) & alive).sum())
+            if best is None or unfound < best[0]:
+                best = (unfound, new, fogged, px, px[:, -1], misses)
+            if not unfound:
+                break
+        _, new, fogged, px, self.bombers, self.misses = best
         self.latents = torch.cat([hist, fogged], 1)
         self.latents = self.latents[:, -(self.window - 1 + memory) :]
         self.into = into[:, -(self.window - 1) :]
         frames = unpatchify_views(new, self.model.cfg)[0, 0, :, 0]  # (F, S, S, 3)
         arena = ((frames + 1) * 127.5).round().clamp(0, 255).to(torch.uint8)
-        self.boards = (arena.cpu().numpy(), self.draw.arena(fr).cpu().numpy())
+        self.boards = (arena.cpu().numpy(), true_arena.cpu().numpy())
         cut = crop_views(arena, px[0])  # the views cut where the bombers are, under a drawn HUD
         img = torch.cat([self._hud()[:, None].expand(-1, 4, -1, -1, -1), cut], 2)
         return img.cpu().numpy(), true.cpu().numpy()

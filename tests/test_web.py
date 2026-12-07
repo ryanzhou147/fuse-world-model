@@ -27,22 +27,35 @@ import export_web  # noqa: E402
 TARGET = "wasm32-unknown-unknown"
 RESYNC = 70  # the step before which both start again from the true game
 HIDE, HIDDEN = (30, 50), 2  # steps in which the model "loses" bot 2: its sprite is not drawn
+FLAKY = (55, 60)  # steps in which the first draw loses bot 3 and the second does not
+TIE = (60, 65)  # steps in which the first draw loses bot 3 and the second bot 2: the first stays
+
+
+def blank(arena, px) -> None:
+    """A black tile over each frame's px (F, 2) in arena (F, S, S, 3)."""
+    for f, (bx, by) in enumerate(px):
+        arena[f, max(0, by - 8) : by + 8, max(0, bx - 8) : bx + 8] = 0
 
 
 class TrueArena:  # tests/test_wm_play.py's TrueArena with a memory: it keeps the context it got
     cfg = WMConfig(memory=48)
 
     def __init__(self):
-        self.session, self.ctx = None, None
+        self.session, self.ctx, self.step, self.draws = None, None, 0, 0
 
-    def __call__(self, x, t, actions):
+    def __call__(self, x, t, actions):  # 1 denoising step: 1 call a draw
         frames = unpatchify_views(x[:, :-1], self.cfg)[0, :, :, 0]
         self.ctx = ((frames + 1) * 127.5).round().clamp(0, 255).byte().numpy()
-        s = self.session
-        arena = s.draw.arena(s._true_latent())  # (F, S, S, 3)
-        if HIDE[0] <= len(s.actions) < HIDE[1]:
-            for f, (bx, by) in enumerate(s._true_latent()["pos"][:, HIDDEN] // 4):
-                arena[f, max(0, by - 8) : by + 8, max(0, bx - 8) : bx + 8] = 0
+        s, n = self.session, len(self.session.actions)
+        self.draws, self.step = (self.draws + 1 if n == self.step else 1), n
+        hide = [HIDDEN] if HIDE[0] <= n < HIDE[1] else []
+        last = [3] if FLAKY[0] <= n < FLAKY[1] and self.draws == 1 else []  # last frame only:
+        last += [3 if self.draws == 1 else 2] if TIE[0] <= n < TIE[1] else []  # unfound, not lost
+        arena, pos = s.draw.arena(s._true_latent()), s._true_latent()["pos"] // 4  # (F, S, S, 3)
+        for seat in hide:
+            blank(arena, pos[:, seat])
+        for seat in last:
+            blank(arena[-1:], pos[-1:, seat])
         arena = arena[None, None, :, None].float() / 127.5 - 1
         out = x.clone()
         out[:, -1] = patchify_views(arena, 16)[:, 0]
@@ -81,19 +94,21 @@ def test_the_browser_game_plays_as_live_game(tmp_path):
     seed, keys = 9, plan(160)
     job = {"wasm": str(wasm()), "atlas": str(tmp_path / "atlas.bin"),
            "meta": str(tmp_path / "meta.json"), "seed": seed, "plan": keys,
-           "resync": RESYNC, "hide": HIDE, "hidden": HIDDEN}  # fmt: skip
+           "resync": RESYNC, "hide": HIDE, "hidden": HIDDEN, "flaky": FLAKY,
+           "tie": TIE}  # fmt: skip
     run = subprocess.run(["node", str(ROOT / "tests/web_check.mjs")], input=json.dumps(job),
                          capture_output=True, text=True, check=True)  # fmt: skip
     js = [json.loads(line) for line in run.stdout.splitlines()]
 
     model = TrueArena()
     s = model.session = LiveGame(model, 20, 1, seed, "cpu")
-    k = 0
+    k, redrawn = 0, {"flaky": 0, "tie": 0}
     for k, held in enumerate(keys):
         if s.done:
             break
         if k == RESYNC:
             s.resync()
+        gone = s.lost()[HIDDEN]  # lost before this step: no redraw for it
         views, _ = s.step([BOMB if held == "bomb" else s.steer(0, held), BOT, BOT, BOT])
         want = {
             "act": s.actions[-1].tolist(),
@@ -102,9 +117,18 @@ def test_the_browser_game_plays_as_live_game(tmp_path):
             "bombers": s.bombers[0].tolist(),
             "misses": s.misses[0].tolist(),
             "lost": s.lost().tolist(),
+            "draws": model.draws,
         }
         assert js[k] == want, f"step {k}"
-    assert len(js) == k + 1 and k > RESYNC
+        n, alive, misses = len(s.actions), s.alive(), s.misses[0]
+        assert not (gone and HIDE[0] <= n < HIDE[1]) or model.draws == 1
+        if FLAKY[0] <= n < FLAKY[1] and alive[3]:  # the clean second draw is kept
+            assert model.draws == 2 and misses[3] == 0
+            redrawn["flaky"] += 1
+        if TIE[0] <= n < TIE[1] and alive[2] and alive[3]:  # a tie keeps the first draw
+            assert model.draws == 2 and misses[3] > 0 and misses[2] == 0
+            redrawn["tie"] += 1
+    assert len(js) == k + 1 and k > RESYNC and min(redrawn.values()) >= 4
     assert any(m > 0 for m in js[-1]["misses"])  # a bomber died: its seat was searched for
     assert any(line["lost"][HIDDEN] for line in js[:RESYNC])  # the hidden bot was lost
 

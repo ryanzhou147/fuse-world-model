@@ -5,7 +5,7 @@ import fuse_core
 from bomberwm.data.frames import ViewRenderer
 from bomberwm.env.config import BOMB, DOWN, LEFT, RIGHT, STOP, UP
 from bomberwm.env.sprites import TILE
-from bomberwm.env.views import GameConfig
+from bomberwm.env.views import QPX, GameConfig
 from bomberwm.wm.model import NO_ACTION, WMConfig, patchify_views
 from bomberwm.wm.play import BOT, HUD_MISS, LiveGame
 
@@ -109,6 +109,35 @@ def test_a_resync_brings_back_a_bomber_the_model_lost():
     assert s.latents.shape[1] == 1 and torch.equal(s.latents, s._encode(s._true_latent()))
     views, true = s.step([BOT, RIGHT, BOT, BOT])
     assert s.actions[-1, 1] == RIGHT and np.array_equal(views, true)
+
+
+def hide_seat(arena, fr, seat):
+    """arena (F, S, S, 3) with a black tile over the seat's true place in each frame."""
+    out = arena.clone()
+    for f, (x, y) in enumerate(fr["pos"][:, seat] // QPX):
+        out[f, max(0, y - 8) : y + 8, max(0, x - 8) : x + 8] = 0
+    return out
+
+
+def test_a_draw_that_loses_a_live_bomber_is_drawn_again():
+    class FlakyArena(TrueArena):  # the first draw of step 3 loses bomber 1
+        calls = 0
+
+        def __call__(self, x, t, actions):
+            self.calls += 1
+            out = super().__call__(x, t, actions)
+            if self.calls == 3:
+                fr = self.session._true_latent()
+                arena = hide_seat(self.session.draw.arena(fr), fr, 1)[None, None, :, None]
+                out[:, -1] = patchify_views(arena.float() / 127.5 - 1, 16)[:, 0]
+            return out
+
+    model = FlakyArena()
+    s = model.session = LiveGame(model, 4, 1, 0, "cpu")  # 1 denoising step: 1 call a draw
+    for _ in range(4):
+        views, true = s.step([BOT] * 4)
+        assert np.array_equal(views, true) and not s.lost().any()  # the second draw is kept
+    assert model.calls == 5  # one redraw: the second draw is clean
 
 
 def test_canvas_play_greys_a_head_when_its_bomber_dies():
