@@ -60,7 +60,7 @@ uv run python tools/play.py runs/fuse/wm.pt --compile
 
 Then open <http://127.0.0.1:8767/?seat=1> (seats 1 to 4, or `?seat=0` to watch). Training logs to Weights & Biases: run `wandb login` first, or set `WANDB_MODE=offline`.
 
-The browser demo runs the model on the visitor's GPU (WebGPU): `scripts/build_web.sh` builds it into `site/play` (needs the `wasm32-unknown-unknown` Rust target).
+The browser demo runs the model on the visitor's GPU (WebGPU), with 4 context latents for speed: `scripts/build_web.sh` builds it into `site/play` (needs the `wasm32-unknown-unknown` Rust target).
 
 ## 🚧 Limits
 

@@ -5,6 +5,7 @@ The graph makes one new latent: frames (2, 272, 272, 3) uint8 from the context l
 frames (C, 2, 272, 272, 3), C from 1 to window - 1, the actions into each latent (C + 1, 4) and
 the start noise. It encodes the context once (WorldModel.context) and runs the 2 denoising steps
 of rollout.next_frame. The context is uint8, not the float frames of LiveGame: 1/8 of the upload.
+The browser plays with a window of PLAY_WINDOW latents, not the training clip, for speed.
 
 Run: uv run python tools/export_web.py runs/fuse/wm.pt site/play
 """
@@ -25,6 +26,9 @@ from bomberwm.wm.model import load, patchify_views, unpatchify_views
 
 STEPS = 2  # denoising steps per latent, as tools/play.py
 MIN_HALF = 4096  # weights with at least this many numbers are stored as fp16
+# Latents in the browser's window (C up to 4), not the training clip (20): about 87 ms a step on a
+# mid-range GPU (20 fps) against 200 ms, with the same one-step error.
+PLAY_WINDOW = 5
 
 
 def palette() -> np.ndarray:
@@ -129,7 +133,7 @@ def main() -> None:
     args = ap.parse_args()
     torch.set_grad_enabled(False)
     model, state = load(args.ckpt, "cpu")
-    window = int(state["args"]["clip"])
+    window = min(PLAY_WINDOW, int(state["args"]["clip"]))
     args.out.mkdir(parents=True, exist_ok=True)
     export(model, window, args.out / "fuse.onnx")
     cfg = GameConfig()
