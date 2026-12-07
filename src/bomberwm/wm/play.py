@@ -19,9 +19,6 @@ from bomberwm.wm.rollout import memory_latent, next_frame
 
 BOT = -1  # a key that gives the seat to the rule bots
 HUD_MISS = 1  # ticks a seat may stay unfound and still show as alive
-# ticks a bot may stay unfound before bury_lost counts it as dead. A short miss (a smeared sprite)
-# must not freeze a bot: frozen bots died next to their own bombs (public log: 117 of 161 deaths)
-BURY = GIVE_UP
 STEER = 2  # steps (8 px, half a cell) a turn may come early: the bomber walks to the opening
 CELL = 16 * QPX  # one cell in qpx
 AXIS = {UP: (1, -1), DOWN: (1, 1), LEFT: (0, -1), RIGHT: (0, 1)}  # key: (axis of pos, sign)
@@ -56,7 +53,6 @@ class LiveGame:
         alive = torch.as_tensor(first["alive"][-1:], device=self.dev)
         self.misses = (~alive).long() * (GIVE_UP + 1)
         self.into = torch.full((1, 1, 4), NO_ACTION, device=self.dev)  # into each latent
-        self.gone = np.zeros(4, bool)  # seats the model lost (bury_lost): they play as dead
 
     def _true_latent(self) -> dict:
         """The true game frames (2 ticks) of the newest latent."""
@@ -111,11 +107,10 @@ class LiveGame:
     def _hud(self) -> torch.Tensor:
         """The model draws no HUD: draw it from the clock and the tracker. A seat counts as dead
         while track has not found it for more than HUD_MISS ticks (a dead bomber is never found),
-        and from its loss on if bury_lost counted it as dead, so a death on the second tick of
-        a latent greys its head 1 step late. A bomber that dies within 1 tile of a live one stays
-        alive here: the track shortcut (canvas.py)."""
+        so a death on the second tick of a latent greys its head 1 step late. A bomber that dies
+        within 1 tile of a live one stays alive here: the track shortcut (canvas.py)."""
         tick = latent_ticks(len(self.actions), 1)[0]  # (F,): the ticks of the latent's frames
-        alive = ((self.misses <= HUD_MISS).cpu().numpy() & ~self.gone).repeat(len(tick), 0)
+        alive = (self.misses <= HUD_MISS).cpu().numpy().repeat(len(tick), 0)
         bar = view_hud({"tick": tick, "alive": alive}, self.draw.cfg)
         return torch.as_tensor(bar, device=self.dev)
 
@@ -124,19 +119,9 @@ class LiveGame:
         them for more than HUD_MISS ticks."""
         return (self.misses[0] > HUD_MISS).cpu().numpy() & self._true_latent()["alive"][-1]
 
-    def bury_lost(self) -> None:
-        """Count the bombers that track has not found for more than BURY ticks as dead: the model
-        drew them dying (mostly in a flame). From the next step they play STOP in the true game,
-        as a dead seat does, and their HUD head stays grey even if the model draws them again."""
-        self.gone |= (self.misses[0] > BURY).cpu().numpy() & self._true_latent()["alive"][-1]
-
     def alive(self) -> np.ndarray:
         """(4,) the bombers alive in the true game."""
         return self._true_latent()["alive"][-1]
-
-    def left(self) -> int:
-        """Bombers alive in the true game and not lost by the model."""
-        return int((self.alive() & ~self.gone).sum())
 
     @torch.no_grad()
     def step(self, keys) -> tuple[np.ndarray, np.ndarray]:
@@ -146,13 +131,12 @@ class LiveGame:
         if keys.shape != (4,) or ((keys < BOT) | (keys > BOMB)).any():
             raise ValueError(f"keys must be 4 actions from {BOT} (bot) to {BOMB}, got {keys}")
         act = np.where(keys == BOT, self.bots, keys).astype(np.int8)
-        # a bot that the model lost (not buried yet) may run, but it lays no bomb that the model
+        # a bot that the model lost may run, but it lays no bomb that the model
         # may not draw
         unseen = (keys == BOT) & (self.misses[0] > HUD_MISS).cpu().numpy()
         act = np.where(unseen & (act == BOMB), STOP, act).astype(np.int8)
         # a dead seat plays STOP, as in the data (the game ignores its keys)
-        live = self._true_latent()["alive"][-1] & ~self.gone
-        act = np.where(live, act, STOP).astype(np.int8)
+        act = np.where(self._true_latent()["alive"][-1], act, STOP).astype(np.int8)
         self.actions = np.concatenate([self.actions, act[None]])
         self.bots, self.done = fuse_core.bots(self.seed, self.actions)
         fr = self._true_latent()

@@ -8,8 +8,8 @@ for KEEP s goes back to the rule bots. The keys get corner help (LiveGame.steer)
 at 10 latents per second when the GPU keeps up, and shows each latent's 2 frames (20 per second).
 A seat belongs to one page (its random id) while that page sends keys. --public serves strangers
 (scripts/public_play.sh puts it behind Tailscale Funnel): no R and no T (no true game), when the
-model loses a person's bomber it starts again from the true game (LiveGame.resync) and a bot that
-it loses counts as dead after 0.8 s, a new round starts by itself when a team has no bomber left,
+model loses a bomber (a person's or a bot's) it starts again from the true game (LiveGame.resync),
+so bombers die only in the true game, a new round starts by itself when a team has no bomber left,
 or no person has one, at most MAX_VIEWERS pages watch at once, errors show no traceback, a log
 line tells why each round ends, and GET /status (JSON, any origin) tells the demo site whether to
 show Play.
@@ -181,7 +181,7 @@ class Lobby:
         self.sent = {}  # (page id, "frame" or "board"): (count, time) of the last frame sent
         self.ended = None  # --public: when the round ended; the next game starts ROUND_PAUSE later
         self.round, self.round_at = 0, time.monotonic()  # --public: the round log (_note)
-        self.noted = (np.zeros(4, bool), np.ones(4, bool))  # gone and alive at the last note
+        self.noted = np.ones(4, bool)  # alive at the last note
         self.rate = 0.0
         self.error = ""  # the traceback that stopped the step thread
 
@@ -255,17 +255,17 @@ class Lobby:
 
     def _tick(self) -> None:
         """One step of the game, its frames put on show 1 tick apart while the next step runs.
-        --public: when the model loses a person's bomber, it starts again from the true game
-        (LiveGame.resync), so people play until they die in the true game; a bot that it loses
-        dies after 16 ticks (BURY). The round ends when a team (bombers 1 and 3, or 2 and 4) has no
-        bomber left, or no person has one; the next game starts ROUND_PAUSE s later."""
+        --public: when the model loses a bomber, it starts again from the true game
+        (LiveGame.resync), so bombers die only in the true game. The round ends when a team
+        (bombers 1 and 3, or 2 and 4) has no bomber left, or no person has one; the next game
+        starts ROUND_PAUSE s later."""
         tic = time.monotonic()
         with self.lock:
             if self.ended is not None and tic - self.ended >= ROUND_PAUSE:
                 self.game, self.ended = self.new_game(), None
                 self.round, self.round_at = self.round + 1, tic
                 self.bomb = [False] * 4  # a press in the pause must not drop a bomb at the start
-                self.noted = (np.zeros(4, bool), np.ones(4, bool))
+                self.noted = np.ones(4, bool)
             game, out = self.game, None
             if not game.done and self.ended is None:
                 here = np.array(self.people())
@@ -278,15 +278,14 @@ class Lobby:
                 over, synced = game.done, False
                 if self.public:
                     lost, alive = game.lost(), game.alive()
-                    frozen = game.gone & alive  # a lost bot that a person now plays
-                    synced = bool(((lost | frozen) & here).any())
-                    game.resync() if synced else game.bury_lost()
-                    live = alive & ~game.gone
-                    no_team = not live[0::2].any() or not live[1::2].any()  # 2 against 2
-                    over = over or no_team or (any(here) and not (live & here).any())
+                    synced = bool(lost.any())
+                    if synced:
+                        game.resync()
+                    no_team = not alive[0::2].any() or not alive[1::2].any()  # 2 against 2
+                    over = over or no_team or (any(here) and not (alive & here).any())
                     self.ended = tic if over else None
-                    self._note(game, here, alive, tic, over, (lost | frozen) if synced else None)
-                # the frames that lost a person's bomber would flash a death before the resync
+                    self._note(here, alive, tic, over, lost if synced else None)
+                # the frames that lost a bomber would flash a death before the resync
                 out = None if synced and not over else (fake, true, game.boards, over)
         took = time.monotonic() - tic
         self.rate = 0.9 * self.rate + 0.1 / max(took, LATENT_S)
@@ -295,23 +294,20 @@ class Lobby:
             threading.Timer(f * LATENT_S / len(out[0]), self._show, (game, seq, f, *out)).start()
         self.made += out is not None
 
-    def _note(self, game, here, alive, now: float, over: bool, synced=None) -> None:
-        """--public: a log line when the model loses a bomber (and re-syncs for a person), when one
-        dies in the true game, and when the round ends, with who played it: why rounds end."""
-        gone_before, alive_before = self.noted
+    def _note(self, here, alive, now: float, over: bool, synced=None) -> None:
+        """--public: a log line when the model loses a bomber (and re-syncs), when one dies in the
+        true game, and when the round ends, with who played it: why rounds end."""
         at = f"round {self.round} +{now - self.round_at:.1f} s:"
         if synced is not None:
             seats = [i + 1 for i in range(4) if synced[i]]
             print(f"{at} re-synced to the true game: the model lost bombers {seats}", flush=True)
         for i in range(4):
-            who = "person" if here[i] else "bot"
-            if game.gone[i] and not gone_before[i]:
-                print(f"{at} the model lost bomber {i + 1} ({who})", flush=True)
-            if alive_before[i] and not alive[i]:
+            if self.noted[i] and not alive[i]:
+                who = "person" if here[i] else "bot"
                 print(f"{at} bomber {i + 1} ({who}) died in the true game", flush=True)
         if over:
-            print(f"{at} round over, {game.left()} left", flush=True)
-        self.noted = (game.gone.copy(), alive.copy())
+            print(f"{at} round over, {int(alive.sum())} left", flush=True)
+        self.noted = alive.copy()
 
     def _show(self, game, seq: int, f: int, fake, true, boards, over: bool) -> None:
         """Put frame f of a step on show, unless a newer frame or a new game came first."""

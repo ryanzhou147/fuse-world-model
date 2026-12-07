@@ -1,7 +1,7 @@
 // Plays one game with site/play/game.js and fuse_web.wasm for tests/test_web.py: the "model"
 // draws the true arena, as tests/test_wm_play.py's TrueArena. Reads {wasm, atlas, meta, seed,
 // plan, resync, hide, hidden} as JSON on stdin; prints one JSON line per step: the actions, hashes
-// of the views and of the model's context, the tracked bombers, the misses, buried and lost seats.
+// of the views and of the model's context, the tracked bombers, the misses and the lost seats.
 import {createHash} from "node:crypto";
 import {readFileSync} from "node:fs";
 import {BOMB, BOT, LiveGame, atlases, loadWasm} from "../site/play/game.js";
@@ -38,10 +38,9 @@ for (const [k, held] of job.plan.entries()) {
   if (k === job.resync) game.resync();
   const person = held === "bomb" ? BOMB : game.steer(0, held);
   const frames = await game.step([person, BOT, BOT, BOT]);
-  game.buryLost();
   console.log(JSON.stringify({
     act: game.into.at(-1),
     views: sha(...frames.flat()), ctx: sha(game.ctx), bombers: game.bombers,
-    misses: game.misses, gone: game.gone, lost: game.lost(),
+    misses: game.misses, lost: game.lost(),
   }));
 }

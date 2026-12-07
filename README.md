@@ -64,7 +64,7 @@ The browser demo runs the model on the visitor's GPU (WebGPU): `scripts/build_we
 
 ## 🚧 Limits
 
-After about 10 s, the model starts to lose track of bombers (median 11 s over 64 games). The demo clips are its cleanest stretches. When the model loses a person's bomber, the public demo starts the model again from the real game.
+After about 10 s, the model starts to lose track of bombers (median 11 s over 64 games). The demo clips are its cleanest stretches. When the model loses a bomber, the demos start the model again from the real game, so bombers die only in the real game.
 
 ## 🧱 Layout
 

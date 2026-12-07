@@ -7,7 +7,7 @@ from bomberwm.env.config import BOMB, DOWN, LEFT, RIGHT, STOP, UP
 from bomberwm.env.sprites import TILE
 from bomberwm.env.views import GameConfig
 from bomberwm.wm.model import NO_ACTION, WMConfig, patchify_views
-from bomberwm.wm.play import BOT, BURY, HUD_MISS, LiveGame
+from bomberwm.wm.play import BOT, HUD_MISS, LiveGame
 
 
 class CopyModel:
@@ -93,28 +93,19 @@ def test_a_canvas_model_plays_with_views_cut_from_its_arena():
     assert not torch.allclose(fogged, model(s.latents[:, -1:], None, None)[:, -1:], atol=1e-5)
 
 
-def test_a_bomber_the_model_lost_plays_as_dead():
+def test_a_resync_brings_back_a_bomber_the_model_lost():
     import torch
 
     model = TrueArena()
     s = model.session = LiveGame(model, 4, 1, 0, "cpu")
-    assert not s.lost().any() and s.left() == 4  # no step yet
+    assert not s.lost().any()  # no step yet
     for _ in range(3):
         s.step([BOT] * 4)
     assert not s.lost().any()  # the model draws the true arena, so track finds every bomber
     s.misses[0, 1] = HUD_MISS + 1  # as if track lost bomber 1
     assert s.lost().tolist() == [False, True, False, False]
-    s.bury_lost()  # a short miss: it plays on
-    assert not s.gone.any()
-    s.misses[0, 1] = BURY + 1
-    s.bury_lost()
-    s.misses = torch.zeros_like(s.misses)  # the model draws it again: it stays dead
-    views, true = s.step([BOT, RIGHT, BOT, BOT])
-    assert s.actions[-1, 1] == STOP and s.left() == 3
-    assert not np.array_equal(views[:, 1, :TILE], true[:, 1, :TILE])  # its HUD head is grey
-    s.misses[0, 2] = HUD_MISS + 1
     s.resync()  # from the true game again: every bomber is back
-    assert not s.lost().any() and not s.gone.any() and s.left() == 4
+    assert not s.lost().any()
     assert s.latents.shape[1] == 1 and torch.equal(s.latents, s._encode(s._true_latent()))
     views, true = s.step([BOT, RIGHT, BOT, BOT])
     assert s.actions[-1, 1] == RIGHT and np.array_equal(views, true)

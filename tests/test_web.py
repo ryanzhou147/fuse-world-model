@@ -1,6 +1,6 @@
 """The in-browser demo (site/play) against LiveGame: site/play/game.js with fuse_web.wasm and a
 model that draws the true arena gives the same actions (bots and corner help), views, model
-context (fog and memory), tracked bombers, misses and buried seats. Skips without node or the
+context (fog and memory), tracked bombers, misses and lost seats. Skips without node or the
 wasm32 Rust target."""
 
 import hashlib
@@ -95,20 +95,18 @@ def test_the_browser_game_plays_as_live_game(tmp_path):
         if k == RESYNC:
             s.resync()
         views, _ = s.step([BOMB if held == "bomb" else s.steer(0, held), BOT, BOT, BOT])
-        s.bury_lost()
         want = {
             "act": s.actions[-1].tolist(),
             "views": hashlib.sha1(views.tobytes()).hexdigest(),
             "ctx": hashlib.sha1(model.ctx.tobytes()).hexdigest(),
             "bombers": s.bombers[0].tolist(),
             "misses": s.misses[0].tolist(),
-            "gone": s.gone.tolist(),
             "lost": s.lost().tolist(),
         }
         assert js[k] == want, f"step {k}"
     assert len(js) == k + 1 and k > RESYNC
     assert any(m > 0 for m in js[-1]["misses"])  # a bomber died: its seat was searched for
-    assert any(line["gone"][HIDDEN] for line in js[:RESYNC])  # lost, then buried
+    assert any(line["lost"][HIDDEN] for line in js[:RESYNC])  # the hidden bot was lost
 
 
 def test_the_exported_graph_makes_the_next_frame_as_rollout(tmp_path):

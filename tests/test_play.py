@@ -20,15 +20,14 @@ class FakeGame:
 
     def __init__(self):
         self.done, self.steps, self.resyncs = False, 0, 0
-        self.lost_now, self.gone = np.zeros(4, bool), np.zeros(4, bool)
-        self.alive_now = np.ones(4, bool)
+        self.lost_now, self.alive_now = np.zeros(4, bool), np.ones(4, bool)
 
     def lost(self):
-        return self.lost_now & ~self.gone
+        return self.lost_now & self.alive_now
 
     def resync(self):
         self.resyncs += 1
-        self.lost_now, self.gone = np.zeros(4, bool), np.zeros(4, bool)
+        self.lost_now = np.zeros(4, bool)
 
     def steer(self, seat, held):
         return 0
@@ -37,12 +36,6 @@ class FakeGame:
         self.steps, self.keys = self.steps + 1, list(keys)
         frames = np.zeros((2, 4, 160, 144, 3), np.uint8)
         return frames, frames
-
-    def bury_lost(self):
-        self.gone |= self.lost_now
-
-    def left(self):
-        return int((self.alive_now & ~self.gone).sum())
 
     def alive(self):
         return self.alive_now
@@ -125,34 +118,33 @@ def test_pages_that_wake_together_share_one_png_of_the_frame(monkeypatch):
     assert len(made) == 1
 
 
-def test_a_person_who_takes_a_lost_bots_seat_re_syncs_the_model():
+def test_a_bot_the_model_lost_re_syncs_the_model_and_plays_on(capsys):
     lobby = play.Lobby(FakeGame, public=True)
     game = lobby.game
     game.lost_now[1] = True
-    lobby._tick()  # a bot that the model lost: it counts as dead
-    assert game.gone[1]
-    lobby.key(1, [1], "pagea001", "1.1.1.1")  # a person takes its seat
-    lobby._tick()
-    assert game.resyncs == 1 and not game.gone.any() and lobby.ended is None
+    lobby._tick()  # the model lost a bot: start again from the true game, where it lives
+    assert game.resyncs == 1 and lobby.ended is None
+    assert lobby.made == 0  # the frames that lost the bot were not shown
+    assert "re-synced to the true game: the model lost bombers [2]" in capsys.readouterr().out
 
 
 def test_a_public_round_ends_when_a_team_has_no_bomber_left():
     lobby = play.Lobby(FakeGame, public=True)
-    lobby.game.lost_now[[1, 3]] = True  # both bots of team 2 lost: 2 bombers left, but no enemy
+    lobby.game.alive_now[[1, 3]] = False  # both of team 2 died: 2 bombers left, but no enemy
     lobby._tick()
     assert lobby.ended is not None
 
 
-def test_a_public_round_goes_on_after_a_loss_and_ends_when_one_bomber_is_left(monkeypatch, capsys):
+def test_a_public_round_goes_on_after_a_death_and_ends_when_one_bomber_is_left(monkeypatch, capsys):
     clock = Clock()
     monkeypatch.setattr(play.time, "monotonic", clock)
     lobby = play.Lobby(FakeGame, public=True)
     first = lobby.game
-    first.lost_now[0] = True
-    lobby._tick()  # bomber 1 counts as dead: 3 are left, the round goes on
-    assert first.gone.tolist() == [True, False, False, False] and lobby.ended is None
-    assert "the model lost bomber 1 (bot)" in capsys.readouterr().out
-    first.lost_now[1:3] = True
+    first.alive_now[0] = False
+    lobby._tick()  # bomber 1 died in the true game: 3 are left, the round goes on
+    assert lobby.ended is None
+    assert "bomber 1 (bot) died in the true game" in capsys.readouterr().out
+    first.alive_now[1:3] = False
     lobby._tick()  # 1 left: the round is over
     assert lobby.ended is not None
     lobby._tick()
@@ -170,12 +162,12 @@ def test_a_person_plays_on_after_a_loss_until_they_die_in_the_true_game(monkeypa
     lobby.key(0, [play.BOMB], "pagea001", "1.1.1.1")  # a person plays bomber 1
     game.lost_now[[0, 2]] = True
     lobby._tick()  # the model lost the person's bomber: start again from the true game
-    assert game.resyncs == 1 and not game.gone.any() and lobby.ended is None
+    assert game.resyncs == 1 and lobby.ended is None
     assert lobby.made == 0  # the frames that lost the person were not shown
     assert "re-synced to the true game: the model lost bombers [1, 3]" in capsys.readouterr().out
     game.lost_now[3] = True
-    lobby._tick()  # only a bot: it counts as dead
-    assert game.resyncs == 1 and game.gone.tolist() == [False, False, False, True]
+    lobby._tick()  # only a bot: the same
+    assert game.resyncs == 2 and lobby.ended is None
     game.alive_now[0] = False
     lobby._tick()  # the person died in the true game: no person has a bomber, the round is over
     assert lobby.ended is not None
@@ -192,7 +184,7 @@ def test_pages_hear_that_a_public_round_is_over_even_if_a_frame_comes_late(monke
     monkeypatch.setattr(play.threading, "Timer", timer)
     lobby = play.Lobby(FakeGame, public=True)
     lobby._tick()  # step 0
-    lobby.game.lost_now[:3] = True
+    lobby.game.alive_now[:3] = False
     lobby._tick()  # step 1: 1 bomber left
     for f, a in [timers[0], timers[2], timers[3], timers[1]]:  # step 0's frame 1 comes last
         f(*a)
@@ -204,7 +196,7 @@ def test_a_private_game_plays_on_with_a_lost_bomber():
     lobby.game.lost_now[:] = True
     for _ in range(3):
         lobby._tick()
-    assert lobby.game.steps == 3 and lobby.ended is None and not lobby.game.gone.any()
+    assert lobby.game.steps == 3 and lobby.ended is None and lobby.game.resyncs == 0
 
 
 def test_a_page_gets_each_frame_once_and_a_repeat_at_most_once_per_wait(monkeypatch):

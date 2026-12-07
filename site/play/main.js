@@ -1,7 +1,7 @@
 // The play page: the world model runs on this computer's GPU through ONNX Runtime Web (WebGPU),
 // the game rules and bots in fuse_web.wasm, and game.js joins them as tools/play.py --public does
-// for one person: when the model loses your bomber it starts again from the game, a bot that it
-// loses for 0.8 s counts as dead, and a round ends when a team or you have no bomber left.
+// for one person: when the model loses a bomber (yours or a bot) it starts again from the game,
+// so bombers die only in the game, and a round ends when a team or you have no bomber left.
 import * as ort from "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.webgpu.min.mjs";
 import {BOMB, BOT, LiveGame, VIEW, TILE, atlases, loadWasm} from "./game.js";
 
@@ -156,13 +156,13 @@ async function main() {
       console.log(`ms per step: all ${(times.step / 50).toFixed(1)}, model run ${(times.run / 50).toFixed(1)}, noise ${(times.noise / 50).toFixed(1)}`);
       times.noise = times.run = times.step = 0;
     }
-    const lost = game.lost(), alive = game.alive();
-    const frozen = game.gone.map((g, i) => g && alive[i]);  // a lost bot that you now play
-    const synced = me >= 0 && (lost[me] || frozen[me]);
-    if (synced) game.resync(); else game.buryLost();
-    const live = alive.map((a, i) => a && !game.gone[i]);
-    const over = game.done || !(live[0] || live[2]) || !(live[1] || live[3]) || (me >= 0 && !live[me]);
-    if (!synced || over) {  // the frames that lost your bomber would flash a death first
+    const alive = game.alive();
+    const synced = game.lost().some(Boolean);  // the model drew a live bomber dead or lost it
+    if (synced) game.resync();
+    if (DEBUG && synced) console.log(`resync at step ${game.steps}`);
+    const over = game.done || !(alive[0] || alive[2]) || !(alive[1] || alive[3]) || (me >= 0 && !alive[me]);
+    if (DEBUG && over) console.log(`round over at step ${game.steps}, alive ${alive}`);
+    if (!synced || over) {  // the frames that lost a bomber would flash a death first
       const n = ++shown;  // frame 1 half a step later, while the next step runs
       draw(frames[0]);
       const half = Math.max(LATENT_MS, performance.now() - tic) / 2;

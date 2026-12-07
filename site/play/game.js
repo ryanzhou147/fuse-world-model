@@ -9,7 +9,6 @@ export const S = 272, F = 2, TILE = 16, VIEW = 144, HALF = 72, QPX = 4;
 export const STOP = 0, UP = 1, DOWN = 2, LEFT = 3, RIGHT = 4, BOMB = 5, NO_ACTION = 6, BOT = -1;
 const HUD_MISS = 1;  // ticks a seat may stay unfound and still show as alive (play.py)
 const GIVE_UP = 16, SEARCH = 8, STEP = 4, MISS = 0.05;  // canvas.py
-const BURY = GIVE_UP;  // ticks a bot may stay unfound before it counts as dead (play.py)
 const STEER = 2, CELL = 16 * QPX;
 const AXIS = {[UP]: [1, -1], [DOWN]: [1, 1], [LEFT]: [0, -1], [RIGHT]: [0, 1]};
 const HEAD_X = [2, 20, 108, 126], CLOCK_X = (VIEW - 36) / 2, ORANGE = [247, 130, 0];
@@ -234,7 +233,6 @@ export class LiveGame {
     const alive = this.alive();
     this.misses = alive.map(a => a ? 0 : GIVE_UP + 1);  // never take a dead seat as hidden
     this.into = [[NO_ACTION, NO_ACTION, NO_ACTION, NO_ACTION]];
-    this.gone = [false, false, false, false];
   }
 
   /** The action for a person's held move keys (newest last), with corner help: LiveGame.steer. */
@@ -259,12 +257,6 @@ export class LiveGame {
   /** (4,) live in the true game, but track has not found them for more than HUD_MISS ticks. */
   lost() { const alive = this.alive(); return this.misses.map((m, i) => m > HUD_MISS && alive[i]); }
 
-  /** Bots that track has not found for more than BURY ticks play as dead from now on. */
-  buryLost() {
-    const alive = this.alive();
-    this.gone = this.gone.map((g, i) => g || (this.misses[i] > BURY && alive[i]));
-  }
-
   /** The window's first latent: each pixel at its last sight over up to `memory` latents before
    * (rollout.memory_latent), from the oldest context latent's 2 frames. */
   memoryLatent(p) {
@@ -287,7 +279,7 @@ export class LiveGame {
     const act = keys.map((k, i) => {
       let a = k === BOT ? w.bot(i) : k;
       if (k === BOT && a === BOMB && this.misses[i] > HUD_MISS) a = STOP;  // a bomb nobody may see
-      return alive[i] && !this.gone[i] ? a : STOP;  // a dead seat plays STOP, as in the data
+      return alive[i] ? a : STOP;  // a dead seat plays STOP, as in the data
     });
     w.step(...act);
     this.steps++;
@@ -312,7 +304,7 @@ export class LiveGame {
     this.latents = [...this.latents, fogged].slice(-(this.window - 1));
     this.total++;
     this.into = into.slice(-(this.window - 1));
-    const heads = misses.map((m, i) => m <= HUD_MISS && !this.gone[i]);
+    const heads = misses.map(m => m <= HUD_MISS);
     const ticks = [Math.max(2 * this.steps - 1, 0), 2 * this.steps];
     return shown.map((arena, f) => {
       const bar = hud(ticks[f], heads, this.atl, this.meta.game);
