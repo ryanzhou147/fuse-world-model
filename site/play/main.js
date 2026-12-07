@@ -98,8 +98,12 @@ async function main() {
   const gpu = await adapter();
   if (!gpu) {
     $("load").hidden = true;
+    // Chrome on Linux turns WebGPU off by default; with only the first flag it gives a CPU adapter.
+    const linux = /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent);
     header.innerHTML = "This demo runs the model on your GPU, and this browser has no WebGPU. " +
-      "Try Chrome or Edge on a computer. <a href=\"/\">Back to the video</a>";
+      (linux ? "In Chrome on Linux, open chrome://flags, turn on \"Unsafe WebGPU Support\" and " +
+        "\"Vulkan\", then relaunch Chrome. " : "Try Chrome or Edge on a computer. ") +
+      "<a href=\"/\">Back to the video</a>";
     return;
   }
   const what = $("what"), bar = $("bar");
