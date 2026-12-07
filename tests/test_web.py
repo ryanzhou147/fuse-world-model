@@ -29,6 +29,7 @@ RESYNC = 70  # the step before which both start again from the true game
 HIDE, HIDDEN = (30, 50), 2  # steps in which the model "loses" bot 2: its sprite is not drawn
 FLAKY = (55, 60)  # steps in which the first draw loses bot 3 and the second does not
 TIE = (60, 65)  # steps in which the first draw loses bot 3 and the second bot 2: the first stays
+COVER, COVERED = (90, 110), 1  # steps in which the true arena too does not show bot 1
 
 
 def blank(arena, px) -> None:
@@ -94,15 +95,24 @@ def test_the_browser_game_plays_as_live_game(tmp_path):
     seed, keys = 9, plan(160)
     job = {"wasm": str(wasm()), "atlas": str(tmp_path / "atlas.bin"),
            "meta": str(tmp_path / "meta.json"), "seed": seed, "plan": keys,
-           "resync": RESYNC, "hide": HIDE, "hidden": HIDDEN, "flaky": FLAKY,
-           "tie": TIE}  # fmt: skip
+           "resync": RESYNC, "hide": HIDE, "hidden": HIDDEN, "flaky": FLAKY, "tie": TIE,
+           "cover": COVER, "covered": COVERED}  # fmt: skip
     run = subprocess.run(["node", str(ROOT / "tests/web_check.mjs")], input=json.dumps(job),
                          capture_output=True, text=True, check=True)  # fmt: skip
     js = [json.loads(line) for line in run.stdout.splitlines()]
 
     model = TrueArena()
     s = model.session = LiveGame(model, 20, 1, seed, "cpu")
-    k, redrawn = 0, {"flaky": 0, "tie": 0}
+    draw = s.draw.arena
+
+    def covered(fr):  # the true arena, without bot COVERED in the COVER steps
+        arena = draw(fr)
+        if COVER[0] <= len(s.actions) < COVER[1]:
+            blank(arena, fr["pos"][:, COVERED] // 4)
+        return arena
+
+    s.draw.arena = covered
+    k, uncovered, redrawn = 0, 0, {"flaky": 0, "tie": 0}
     for k, held in enumerate(keys):
         if s.done:
             break
@@ -128,7 +138,10 @@ def test_the_browser_game_plays_as_live_game(tmp_path):
         if TIE[0] <= n < TIE[1] and alive[2] and alive[3]:  # a tie keeps the first draw
             assert model.draws == 2 and misses[3] > 0 and misses[2] == 0
             redrawn["tie"] += 1
-    assert len(js) == k + 1 and k > RESYNC and min(redrawn.values()) >= 4
+        if COVER[0] < n < COVER[1] and alive[COVERED]:  # unfound, but the true arena hides it too
+            assert misses[COVERED] == 0 and model.draws == 1  # no redraw for it
+            uncovered += 1
+    assert len(js) == k + 1 and k > RESYNC and uncovered > 10 and min(redrawn.values()) >= 4
     assert any(m > 0 for m in js[-1]["misses"])  # a bomber died: its seat was searched for
     assert any(line["lost"][HIDDEN] for line in js[:RESYNC])  # the hidden bot was lost
 

@@ -13,7 +13,7 @@ from bomberwm.data.clips import latent_ticks
 from bomberwm.data.frames import ViewRenderer, crop_views, in_view
 from bomberwm.env.config import BOMB, DOWN, LEFT, RIGHT, STOP, UP
 from bomberwm.env.views import QPX, GameConfig, view_hud
-from bomberwm.wm.canvas import GIVE_UP, bomber_sprites, fog_latent
+from bomberwm.wm.canvas import GIVE_UP, bomber_sprites, find_bombers, fog_latent
 from bomberwm.wm.model import NO_ACTION, patchify_views, unpatchify_views
 from bomberwm.wm.rollout import memory_latent, next_frame
 
@@ -23,6 +23,7 @@ HUD_MISS = 1  # ticks a seat may stay unfound and still show as alive
 # as one bad draw. Alone, 1 redraw took 64 bot rounds from 6.67 to 5.50 resyncs a minute, and 1.7%
 # of steps drew again.
 REDRAWS = 1
+COVER_REACH = 4  # px around a bomber's true place where the true arena must show its sprite
 STEER = 2  # steps (8 px, half a cell) a turn may come early: the bomber walks to the opening
 CELL = 16 * QPX  # one cell in qpx
 AXIS = {UP: (1, -1), DOWN: (1, 1), LEFT: (0, -1), RIGHT: (0, 1)}  # key: (axis of pos, sign)
@@ -118,6 +119,17 @@ class LiveGame:
         bar = view_hud({"tick": tick, "alive": alive}, self.draw.cfg)
         return torch.as_tensor(bar, device=self.dev)
 
+    def _uncover(self, last, misses, alive, fr: dict, arena: torch.Tensor):
+        """A live bomber that is unfound but that the true arena does not show either (another
+        bomber stands in front of it) takes its true place, found: no resync can show it (X36b).
+        last (1, 4, 2) px and misses (1, 4) of track, alive (1, 4) the seats that count (as the
+        redraw), arena (S, S, 3) the true newest frame."""
+        true_px = torch.as_tensor(fr["pos"][-1:], device=self.dev).long() // QPX
+        reach = torch.full_like(misses, COVER_REACH)
+        _, shown = find_bombers(arena[None], true_px, self.sprites, reach)
+        covered = (misses > 0) & alive & ~shown
+        return torch.where(covered[..., None], true_px, last), torch.where(covered, 0, misses)
+
     def lost(self) -> np.ndarray:
         """(4,) the bombers that live in the true game but that the model lost: track has not found
         them for more than HUD_MISS ticks."""
@@ -163,9 +175,10 @@ class LiveGame:
             fogged, px, misses = fog_latent(
                 new, self.bombers, self.model.cfg, self.sprites, self.misses
             )
+            last, misses = self._uncover(px[:, -1], misses, alive, fr, true_arena[-1])
             unfound = int(((misses > 0) & alive).sum())
             if best is None or unfound < best[0]:
-                best = (unfound, new, fogged, px, px[:, -1], misses)
+                best = (unfound, new, fogged, px, last, misses)
             if not unfound:
                 break
         _, new, fogged, px, self.bombers, self.misses = best

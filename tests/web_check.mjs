@@ -1,6 +1,6 @@
 // Plays one game with site/play/game.js and fuse_web.wasm for tests/test_web.py: the "model"
 // draws the true arena, as tests/test_wm_play.py's TrueArena. Reads {wasm, atlas, meta, seed,
-// plan, resync, hide, hidden, flaky, tie} as JSON on stdin; prints one JSON line
+// plan, resync, hide, hidden, flaky, tie, cover, covered} as JSON on stdin; prints one JSON line
 // per step: the actions, hashes of the views and of the model's context, the tracked bombers, the
 // misses, the lost seats and the model's draws.
 import {createHash} from "node:crypto";
@@ -44,6 +44,12 @@ const model = async () => {
   return out;
 };
 game = new LiveGame(w, model, meta, atlases(atlasBytes, meta), job.seed);
+const trueArena = game.trueArena.bind(game);
+game.trueArena = f => {  // bot job.covered is not drawn in the true arena in job.cover steps
+  const arena = trueArena(f);
+  if (within(job.cover)) blank(arena, game.truePx(f)[job.covered]);
+  return arena;
+};
 for (const [k, held] of job.plan.entries()) {
   if (game.done) break;
   if (k === job.resync) game.resync();

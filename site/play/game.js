@@ -8,7 +8,7 @@
 export const S = 272, F = 2, TILE = 16, VIEW = 144, HALF = 72, QPX = 4;
 export const STOP = 0, UP = 1, DOWN = 2, LEFT = 3, RIGHT = 4, BOMB = 5, NO_ACTION = 6, BOT = -1;
 const HUD_MISS = 1;  // ticks a seat may stay unfound and still show as alive (play.py)
-const REDRAWS = 1;  // more draws while a live bomber is unfound (play.py)
+const REDRAWS = 1, COVER_REACH = 4;  // more draws while a live bomber is unfound; play.py
 const GIVE_UP = 16, SEARCH = 8, STEP = 4, MISS = 0.05;  // canvas.py
 const STEER = 2, CELL = 16 * QPX;
 const AXIS = {[UP]: [1, -1], [DOWN]: [1, 1], [LEFT]: [0, -1], [RIGHT]: [0, 1]};
@@ -255,6 +255,16 @@ export class LiveGame {
     return want;
   }
 
+  /** A live bomber that is unfound but that the true arena (truth) does not show either takes
+   * its true place, found: LiveGame._uncover. alive: the seats that count, as for the redraw. */
+  uncover(last, misses, truth, alive) {
+    const at = this.truePx(F - 1);
+    const {found} = findBombers(truth, at, [0, 1, 2, 3].map(() => COVER_REACH), this.sprites);
+    const covered = misses.map((m, i) => m > 0 && alive[i] && !found[i]);
+    return {last: last.map((p, i) => covered[i] ? at[i] : p),
+            misses: misses.map((m, i) => covered[i] ? 0 : m)};
+  }
+
   /** (4,) live in the true game, but track has not found them for more than HUD_MISS ticks. */
   lost() { const alive = this.alive(); return this.misses.map((m, i) => m > HUD_MISS && alive[i]); }
 
@@ -296,13 +306,17 @@ export class LiveGame {
     // drawn again while a live bomber is unfound in them (LiveGame.step)
     const now = this.alive().map((a, i) => a && this.misses[i] <= HUD_MISS);  // as play.py
     const unfound = m => m.filter((x, i) => x > 0 && now[i]).length;
-    let best = null;
+    let best = null, truth = null;
     for (let n = 0; n <= REDRAWS; n++) {
       const out = await this.model(ctx, c, Int32Array.from(into.flat()));
       const raw = out.frames ?? out, screen = out.shown ?? raw;
       const frames = [0, 1].map(f => raw.subarray(f * FRAME, (f + 1) * FRAME));
       const tracked = track(frames, this.bombers, this.misses, this.sprites);
-      const last = tracked.px[F - 1], misses = tracked.misses;
+      let last = tracked.px[F - 1], misses = tracked.misses;
+      if (unfound(misses)) {
+        truth ??= this.trueArena(F - 1);
+        ({last, misses} = this.uncover(last, misses, truth, now));
+      }
       const lose = unfound(misses);
       if (!best || lose < best.lose) best = {lose, frames, screen, px: tracked.px, last, misses};
       if (!lose) break;

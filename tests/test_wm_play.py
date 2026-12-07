@@ -140,6 +140,29 @@ def test_a_draw_that_loses_a_live_bomber_is_drawn_again():
     assert model.calls == 5  # one redraw: the second draw is clean
 
 
+def test_a_bomber_the_true_arena_covers_takes_its_true_place():
+    class Counted(TrueArena):
+        calls = 0
+
+        def __call__(self, x, t, actions):
+            self.calls += 1
+            return super().__call__(x, t, actions)
+
+    model = Counted()
+    s = model.session = LiveGame(model, 4, 1, 0, "cpu")
+    draw = s.draw.arena
+    s.draw.arena = lambda fr: hide_seat(draw(fr), fr, 2)  # as if a bomber stood in front of 2
+    for _ in range(3):
+        s.step([BOT] * 4)
+        true_px = s._true_latent()["pos"][-1, 2] // QPX
+        assert not s.lost().any() and s.misses[0, 2] == 0  # no resync could show it
+        assert s.bombers[0, 2].tolist() == true_px.tolist()
+    assert model.calls == 3  # a covered bomber needs no redraw
+    s.misses[0, 2] = HUD_MISS + 1  # lost before the step (play without resync): it stays lost
+    s.step([BOT] * 4)
+    assert s.lost()[2]
+
+
 def test_canvas_play_greys_a_head_when_its_bomber_dies():
     model = TrueArena()
     s = model.session = LiveGame(model, 4, 1, 9, "cpu")  # bots: seat 1 dies at step 113, tick 1
